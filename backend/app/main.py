@@ -183,6 +183,10 @@ async def readiness_check():
 
     sync_mode = bool(settings.SYNC_INGESTION or not settings.CELERY_BROKER_URL)
     db_type = "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgresql"
+    embedding_provider = (
+        "openai" if settings.OPENAI_API_KEY
+        else ("gemini" if settings.GEMINI_API_KEY else "local")
+    )
     checks = {
         "database": "ok",
         "database_type": db_type,
@@ -190,6 +194,7 @@ async def readiness_check():
         "redis": "disabled" if not settings.REDIS_URL else "ok",
         "storage": "ok",
         "gemini_configured": bool(settings.GEMINI_API_KEY),
+        "embedding_provider": embedding_provider,
     }
     is_ready = True
 

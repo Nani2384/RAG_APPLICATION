@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     # Model & Vector DB
     OPENAI_API_KEY: str = ""
     DEFAULT_EMBEDDING_MODEL: str = "text-embedding-3-small"
+    GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
     DEFAULT_GENERATION_MODEL: str = "gemini-2.5-flash"
     VECTOR_STORE_TYPE: str = "faiss"  # pinecone | faiss
     GEMINI_API_KEY: str = ""

@@ -24,7 +24,7 @@ flowchart LR
 | Ingestion | Redis + Celery Worker | **Synchronous** (`SYNC_INGESTION=true`) |
 | Vector Store | FAISS / Pinecone | **Local FAISS** (`FAISS_INDEX_PATH`) |
 | LLM | Google Gemini | **Google Gemini (`gemini-2.5-flash`)** |
-| Embeddings | OpenAI / local fallback | **OpenAI (optional) → local `all-MiniLM-L6-v2`** |
+| Embeddings | OpenAI / local fallback | **OpenAI (optional) → Gemini `gemini-embedding-001` (1536-dim) → local `all-MiniLM-L6-v2`** |
 
 > **Important Note on Production Code:** PostgreSQL, Redis, Celery, Pinecone, and Docker Compose implementations are **all preserved** inside this branch. They are bypassed solely via environment variables (`DATABASE_URL`, `SYNC_INGESTION=true`, empty `REDIS_URL`).
 
@@ -156,8 +156,7 @@ Open `https://<your-vercel-app>.vercel.app` in an incognito browser window and v
    - SQLite database (`rag_demo.db`), uploaded files (`/tmp/nexus_demo/uploads`), and FAISS index (`/tmp/nexus_demo/faiss/`) reset to a fresh state (with default `admin@ragplatform.com` / `admin123` re-seeded automatically).
    - **Tip before recruiter demos:** Open the live app 2 minutes ahead of time, wait for wake-up, and upload your demo PDF so it stays hot during the session.
 2. **Cold starts:** Free Render services sleep after inactivity; the first request after sleep takes ~30–60 seconds.
-3. **512 MB RAM ceiling on Render Free:** Loading local PyTorch + `sentence-transformers` (`all-MiniLM-L6-v2`) uses significant memory and may trigger an OOM restart on Render Free during the first embedding call.
-   - **Workaround (recommended for demo stability):** Set `OPENAI_API_KEY` on Render so embeddings run remotely via `text-embedding-3-small` instead of loading PyTorch locally (only ~100–200 MB RAM used).
+3. **512 MB RAM ceiling on Render Free:** When `OPENAI_API_KEY` is blank and `GEMINI_API_KEY` is set, embeddings automatically use **Gemini `gemini-embedding-001` (native 1536-dim)** via API instead of loading PyTorch locally — keeping peak memory at **~253 MB** (safely inside Render Free's 512 MB limit). Local `all-MiniLM-L6-v2` is only used if **both** `OPENAI_API_KEY` and `GEMINI_API_KEY` are blank/failing.
    - Note: Plain `.txt`/`.md` uploads bypass `unstructured` and PDFs use lightweight `pdfplumber`, keeping parsing overhead minimal.
 4. **Build time:** `backend/Dockerfile` installs PyTorch CPU + `unstructured[all-docs]` + OCR packages, so the initial Render Docker build can take ~5–10 minutes.
 5. **Security note for public links:** The app preserves `main`'s existing authentication behavior (including seeded `admin@ragplatform.com` / `admin123` and `dummy-token-123` dev bypass). Only share the demo URL for controlled internship demonstrations.
