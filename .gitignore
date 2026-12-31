@@ -1,1 +1,59 @@
+# Environment variables & secrets
+# Environment variables & secrets
 .env
+.env.*
+!.env.example
+
+# OS files
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+.pytest_cache/
+.coverage
+
+# SQLite demo databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Runtime data & uploads
+backend/uploads/
+backend/storage/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+.env.*
+!.env.example
+
+# OS files
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+.pytest_cache/
+.coverage
+
+# SQLite demo databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Runtime data & uploads
+backend/uploads/
+backend/storage/
+
+# Node / Next.js
+node_modules/
+.next/
+out/

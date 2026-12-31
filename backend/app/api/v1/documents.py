@@ -1,4 +1,5 @@
 from fastapi import APIRouter, File, UploadFile, Depends, HTTPException, status, Form, Query
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Dict, Any, Optional
 import os
@@ -10,13 +11,42 @@ import structlog
 from app.api.v1.auth import get_current_user
 from app.core.database import get_db
 from app.core.config import settings
-from app.worker import process_document_job
+from app.worker import process_document_job, categorize_error
 from app.models.domain import Document, Workspace
 from app.rag.vector_stores.faiss_store import FAISSVectorStore
 from app.rag.embeddings.openai_embedder import OpenAIEmbedder
 
 router = APIRouter()
 logger = structlog.get_logger(__name__)
+
+def _use_sync_ingestion() -> bool:
+    return bool(settings.SYNC_INGESTION or not settings.CELERY_BROKER_URL)
+
+async def _run_sync_ingestion(doc: Document, db: AsyncSession) -> str:
+    """Run parse -> chunk -> embed -> FAISS indexing synchronously (demo mode)."""
+    from app.services.ingestion import IngestionService
+
+    doc.status = "processing"
+    await db.commit()
+    try:
+        service = IngestionService()
+        vector_ids = await run_in_threadpool(
+            service.process_document, doc.file_path, doc.id, doc.workspace_id
+        )
+        doc.status = "indexed"
+        doc.vector_ids = json.dumps(vector_ids)
+        doc.metadata_json = json.dumps({})
+        await db.commit()
+        logger.info("Synchronous ingestion succeeded", document_id=doc.id, vectors=len(vector_ids))
+        return "indexed"
+    except Exception as e:
+        err_meta = categorize_error(e)
+        err_meta["error"] = str(e)
+        doc.status = "error"
+        doc.metadata_json = json.dumps(err_meta)
+        await db.commit()
+        logger.error("Synchronous ingestion failed", document_id=doc.id, error=str(e))
+        return "error"
 
 async def validate_workspace_ownership(workspace_id: int, user_id: int, db: AsyncSession) -> Workspace:
     """Verifies if the workspace exists and belongs to the authenticated user."""
@@ -68,7 +98,16 @@ async def upload_document(
     await db.commit()
     await db.refresh(doc)
     
-    # Trigger Celery Background Processing
+    if _use_sync_ingestion():
+        final_status = await _run_sync_ingestion(doc, db)
+        msg = (
+            "Document uploaded and indexed successfully."
+            if final_status == "indexed"
+            else "Document uploaded, but ingestion failed."
+        )
+        return {"message": msg, "document_id": doc.id, "status": final_status}
+
+    # Trigger Celery Background Processing (production mode)
     process_document_job.delay(doc.id, file_path)
     
     logger.info("Document upload succeeded, Celery ingestion task queued", document_id=doc.id, user_id=current_user["id"])
@@ -125,7 +164,16 @@ async def retry_document_ingestion(
     doc.metadata_json = json.dumps({"manual_retry": True})
     await db.commit()
     
-    # Re-trigger Celery task
+    if _use_sync_ingestion():
+        final_status = await _run_sync_ingestion(doc, db)
+        msg = (
+            "Document ingestion re-run and indexed successfully."
+            if final_status == "indexed"
+            else "Document ingestion retry failed."
+        )
+        return {"message": msg, "document_id": doc.id, "status": final_status}
+
+    # Re-trigger Celery task (production mode)
     process_document_job.delay(doc.id, doc.file_path)
     
     logger.info("Manual ingestion retry triggered successfully", document_id=doc.id, user_id=current_user["id"])

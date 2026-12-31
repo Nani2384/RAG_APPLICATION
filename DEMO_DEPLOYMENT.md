@@ -1,0 +1,177 @@
+# Nexus RAG — Free Demo Deployment Guide (Render + Vercel)
+
+This branch (`demo-deployment`) packages **Nexus RAG** for a free, public internship demo without touching `main` or deleting any production code.
+
+## Demo Architecture
+
+```mermaid
+flowchart LR
+    Recruiter["Recruiter Browser (HTTPS)"] --> Vercel["Frontend (Vercel — Next.js)"]
+    Recruiter --> Render["Backend (Render Free — FastAPI)"]
+    Vercel -. "NEXT_PUBLIC_API_URL" .-> Render
+    Render --> SQLite["SQLite (local file)"]
+    Render --> FAISS["FAISS Index (local file)"]
+    Render --> Uploads["Uploaded Docs (local disk)"]
+    Render --> Gemini["Google Gemini (gemini-2.5-flash)"]
+    Render -. "Optional / fallback" .-> ST["OpenAI or local all-MiniLM-L6-v2"]
+```
+
+| Component | Production (`main`) | Demo (`demo-deployment`) |
+| --- | --- | --- |
+| Frontend | Docker / Next.js | **Vercel** |
+| Backend | FastAPI (Docker) | **Render Free Web Service** (Docker) |
+| Database | PostgreSQL | **SQLite** (`sqlite+aiosqlite`) |
+| Ingestion | Redis + Celery Worker | **Synchronous** (`SYNC_INGESTION=true`) |
+| Vector Store | FAISS / Pinecone | **Local FAISS** (`FAISS_INDEX_PATH`) |
+| LLM | Google Gemini | **Google Gemini (`gemini-2.5-flash`)** |
+| Embeddings | OpenAI / local fallback | **OpenAI (optional) → local `all-MiniLM-L6-v2`** |
+
+> **Important Note on Production Code:** PostgreSQL, Redis, Celery, Pinecone, and Docker Compose implementations are **all preserved** inside this branch. They are bypassed solely via environment variables (`DATABASE_URL`, `SYNC_INGESTION=true`, empty `REDIS_URL`).
+
+---
+
+## 1. Deploy Backend on Render (Free Web Service)
+
+### Option A — Blueprint (Fastest, uses `render.yaml`)
+1. Go to https://dashboard.render.com → **New** → **Blueprint**.
+2. Connect GitHub repository **`Nani2384/RAG_APPLICATION`**.
+3. Select branch **`demo-deployment`**.
+4. Render detects `render.yaml` and creates `nexus-rag-backend-demo` automatically.
+5. Fill in the prompted secret variables:
+   - `GEMINI_API_KEY` — your Google Gemini API key
+   - `OPENAI_API_KEY` — *(leave blank to use free local SentenceTransformer embeddings, or paste your key to lower RAM usage on Render Free)*
+   - `ALLOWED_CORS_ORIGINS` — temporarily `http://localhost:3000` (you will update this to your Vercel URL after Step 2)
+6. Click **Apply** and wait for the Docker build to finish.
+7. Copy your live backend URL, e.g.:
+   ```text
+   https://nexus-rag-backend-demo.onrender.com
+   ```
+
+### Option B — Manual Web Service Setup
+1. Render Dashboard → **New** → **Web Service** → select **`Nani2384/RAG_APPLICATION`**, branch **`demo-deployment`**.
+2. Configure:
+   - **Environment:** `Docker`
+   - **Root Directory:** `backend`
+   - **Dockerfile Path:** `./Dockerfile`
+   - **Instance Type:** `Free`
+   - **Health Check Path:** `/health`
+3. Add every environment variable from **Section 3** below.
+4. Click **Create Web Service**.
+
+### Automatic Startup Behavior (`backend/start.sh`)
+On every startup/restart, the backend automatically:
+1. Creates local directories for `UPLOAD_DIR`, `FAISS_INDEX_PATH`, and the SQLite file parent folder.
+2. Runs `alembic upgrade head` (migrations work cleanly on both SQLite and PostgreSQL).
+3. Starts Uvicorn bound to `0.0.0.0:$PORT` with `--proxy-headers`.
+4. Seeds default admin user (`admin@ragplatform.com` / `admin123`) and `Default Workspace` if the DB is empty.
+
+---
+
+## 2. Deploy Frontend on Vercel
+
+1. Go to https://vercel.com/new.
+2. Import GitHub repository **`Nani2384/RAG_APPLICATION`**.
+3. Configure Project Settings:
+   - **Framework Preset:** `Next.js`
+   - **Root Directory:** `frontend` *(click Edit and select `frontend`)*
+   - **Git Branch:** `demo-deployment` (under **Settings → Git → Production Branch** after import, or deploy preview from `demo-deployment`)
+4. Add Environment Variable:
+   ```env
+   NEXT_PUBLIC_API_URL=https://<your-render-backend>.onrender.com
+   ```
+   *(Trailing slashes are stripped automatically by the app, and no trailing slash is recommended.)*
+5. Click **Deploy**.
+6. Copy your live Vercel URL, e.g.:
+   ```text
+   https://nexus-rag-demo.vercel.app
+   ```
+
+### Connect Frontend & Backend (CORS)
+1. Go back to **Render Dashboard → `nexus-rag-backend-demo` → Environment**.
+2. Set:
+   ```env
+   ALLOWED_CORS_ORIGINS=https://<your-vercel-app>.vercel.app
+   ```
+   *(If you also want local testing, comma-separate: `https://<your-vercel-app>.vercel.app,http://localhost:3000`)*
+3. Save Changes — Render automatically restarts the backend.
+
+---
+
+## 3. Required Environment Variables
+
+### Render Backend
+| Variable | Value | Required | Notes |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | `sqlite+aiosqlite:////tmp/nexus_demo/rag_demo.db` | Yes | SQLite file path (auto-created) |
+| `SYNC_INGESTION` | `true` | Yes | Runs upload → parse → chunk → embed → FAISS inline (no Redis/Celery) |
+| `SECRET_KEY` | `<random 64-char hex>` | Yes | Auto-generated by `render.yaml`, or `openssl rand -hex 32` |
+| `JWT_ALGORITHM` | `HS256` | Yes | JWT signing algorithm |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | Yes | 24-hour tokens |
+| `ALLOWED_CORS_ORIGINS` | `https://<your-vercel-app>.vercel.app` | Yes | Exact Vercel origin |
+| `GEMINI_API_KEY` | `<your-gemini-key>` | Yes | Powers `gemini-2.5-flash` answers |
+| `DEFAULT_GENERATION_MODEL` | `gemini-2.5-flash` | Yes | Gemini generation model |
+| `OPENAI_API_KEY` | *(optional / blank)* | No | Blank falls back to local `all-MiniLM-L6-v2` |
+| `DEFAULT_EMBEDDING_MODEL` | `text-embedding-3-small` | No | Used only if `OPENAI_API_KEY` is set |
+| `VECTOR_STORE_TYPE` | `faiss` | Yes | Local FAISS index |
+| `UPLOAD_DIR` | `/tmp/nexus_demo/uploads` | Yes | Local upload directory |
+| `FAISS_INDEX_PATH` | `/tmp/nexus_demo/faiss/faiss_index` | Yes | Prefix for `.index` & `.json` |
+
+### Vercel Frontend
+| Variable | Value | Required | Notes |
+| --- | --- | --- | --- |
+| `NEXT_PUBLIC_API_URL` | `https://<your-render-backend>.onrender.com` | Yes | Baked into Next.js at build time — redeploy Vercel if changed |
+
+---
+
+## 4. Deployment & Public URL Verification
+
+### Backend Health Checks (run from terminal)
+```bash
+# Liveness check
+curl -sS https://<your-render-backend>.onrender.com/health
+# Expected: {"status":"ok","version":"1.0.0"}
+
+# Readiness check (DB, storage, sync mode, Gemini flag)
+curl -sS https://<your-render-backend>.onrender.com/health/ready
+# Expected: {"status":"ready","version":"1.0.0","checks":{"database":"ok","database_type":"sqlite","ingestion_mode":"sync","redis":"disabled","storage":"ok","gemini_configured":true}}
+```
+
+### End-to-End Public UI Checklist
+Open `https://<your-vercel-app>.vercel.app` in an incognito browser window and verify:
+- [ ] Page loads cleanly with no console or CORS errors.
+- [ ] **Register** a new account (creates user + default workspace).
+- [ ] **Log in** with the new account (or seeded `admin@ragplatform.com` / `admin123`).
+- [ ] **Create a workspace** from the sidebar.
+- [ ] **Upload a PDF or TXT** in the Ingestion Dashboard — status reaches `indexed` immediately (synchronous ingestion).
+- [ ] **Ask a question** grounded in the uploaded document in Chat.
+- [ ] **Answer streams** from Gemini (`gemini-2.5-flash`) with Markdown headings/lists.
+- [ ] **Citations (`[1]`, `[2]`) render** as clickable badges and expand matching **source previews**.
+- [ ] Open `https://<your-render-backend>.onrender.com/docs` to confirm Swagger UI loads.
+
+---
+
+## 5. Known Free-Tier Limitations (Expected Behavior)
+
+1. **Ephemeral filesystem on Render Free:** Render Free does **not** include persistent disks. Whenever the backend container restarts, redeploys, or spins down after ~15 minutes of inactivity:
+   - SQLite database (`rag_demo.db`), uploaded files (`/tmp/nexus_demo/uploads`), and FAISS index (`/tmp/nexus_demo/faiss/`) reset to a fresh state (with default `admin@ragplatform.com` / `admin123` re-seeded automatically).
+   - **Tip before recruiter demos:** Open the live app 2 minutes ahead of time, wait for wake-up, and upload your demo PDF so it stays hot during the session.
+2. **Cold starts:** Free Render services sleep after inactivity; the first request after sleep takes ~30–60 seconds.
+3. **512 MB RAM ceiling on Render Free:** Loading local PyTorch + `sentence-transformers` (`all-MiniLM-L6-v2`) uses significant memory and may trigger an OOM restart on Render Free during the first embedding call.
+   - **Workaround (recommended for demo stability):** Set `OPENAI_API_KEY` on Render so embeddings run remotely via `text-embedding-3-small` instead of loading PyTorch locally (only ~100–200 MB RAM used).
+   - Note: Plain `.txt`/`.md` uploads bypass `unstructured` and PDFs use lightweight `pdfplumber`, keeping parsing overhead minimal.
+4. **Build time:** `backend/Dockerfile` installs PyTorch CPU + `unstructured[all-docs]` + OCR packages, so the initial Render Docker build can take ~5–10 minutes.
+5. **Security note for public links:** The app preserves `main`'s existing authentication behavior (including seeded `admin@ragplatform.com` / `admin123` and `dummy-token-123` dev bypass). Only share the demo URL for controlled internship demonstrations.
+
+---
+
+## 6. Common Troubleshooting
+
+| Symptom | Likely Cause | Fix |
+| --- | --- | --- |
+| **CORS error in browser console** | `ALLOWED_CORS_ORIGINS` doesn't match Vercel URL | Set exact `https://<your-vercel-app>.vercel.app` on Render and let it restart |
+| **Frontend calls `http://localhost:8000`** | `NEXT_PUBLIC_API_URL` missing or added after build | Set `NEXT_PUBLIC_API_URL` in Vercel **and trigger a Redeploy** |
+| **502 / container crash during upload** | Out-of-memory on Render Free loading local `all-MiniLM-L6-v2` | Set `OPENAI_API_KEY` on Render so embeddings run remotely |
+| **Fallback local excerpt instead of Gemini answer** | `GEMINI_API_KEY` missing/invalid or wrong model | Check `gemini_configured: true` in `/health/ready` and `DEFAULT_GENERATION_MODEL=gemini-2.5-flash` |
+| **Uploaded docs disappeared** | Render Free ephemeral disk reset after restart/sleep | Expected on Free tier — re-upload before demo |
+| **Alembic migration error on startup** | Stale or incompatible DB URL | Check Render logs; verify `DATABASE_URL=sqlite+aiosqlite:////tmp/nexus_demo/rag_demo.db` (four slashes for absolute `/tmp/...` path) |
+| **Slow first response after idle** | Render Free spin-down | Normal (~30–60s cold start); hit `/health` first to wake the backend |

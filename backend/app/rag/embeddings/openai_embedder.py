@@ -1,6 +1,11 @@
+import threading
 from typing import List, Optional
 from openai import OpenAI
 from app.core.config import settings
+
+_local_model = None
+_local_model_lock = threading.Lock()
+
 
 class OpenAIEmbedder:
     def __init__(self):
@@ -10,17 +15,19 @@ class OpenAIEmbedder:
         else:
             self.client = None
         self.model = settings.DEFAULT_EMBEDDING_MODEL
-        self._local_model = None
 
     def _get_local_model(self):
-        if self._local_model is None:
-            from sentence_transformers import SentenceTransformer
-            import structlog
-            logger = structlog.get_logger(__name__)
-            logger.info("Initializing local SentenceTransformer model 'all-MiniLM-L6-v2' as RAG fallback...")
-            self._local_model = SentenceTransformer("all-MiniLM-L6-v2")
-            logger.info("Local SentenceTransformer initialized successfully.")
-        return self._local_model
+        global _local_model
+        if _local_model is None:
+            with _local_model_lock:
+                if _local_model is None:
+                    from sentence_transformers import SentenceTransformer
+                    import structlog
+                    logger = structlog.get_logger(__name__)
+                    logger.info("Initializing local SentenceTransformer model 'all-MiniLM-L6-v2' as RAG fallback...")
+                    _local_model = SentenceTransformer("all-MiniLM-L6-v2")
+                    logger.info("Local SentenceTransformer initialized successfully.")
+        return _local_model
 
     def _embed_locally(self, texts: List[str]) -> List[List[float]]:
         model = self._get_local_model()
@@ -29,9 +36,9 @@ class OpenAIEmbedder:
         # Pad 384-dimensional local embeddings to 1536 dimensions to match FAISS dimension config
         padded_embeddings = []
         for emb in embeddings:
-            emb_list = list(emb)
+            emb_list = emb.tolist()
             if len(emb_list) < 1536:
-                emb_list += [0.0] * (1536 - len(emb_list))
+                emb_list.extend([0.0] * (1536 - len(emb_list)))
             padded_embeddings.append(emb_list[:1536])
         return padded_embeddings
 

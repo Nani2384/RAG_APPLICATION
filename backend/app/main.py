@@ -107,7 +107,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 app.add_middleware(RateLimitMiddleware)
 
 # 4. Whitelisted Secure CORS Middleware
-origins = [origin.strip() for origin in settings.ALLOWED_CORS_ORIGINS.split(",")] if settings.ALLOWED_CORS_ORIGINS else ["http://localhost:3000"]
+origins = [origin.strip().rstrip("/") for origin in settings.ALLOWED_CORS_ORIGINS.split(",") if origin.strip()] if settings.ALLOWED_CORS_ORIGINS else ["http://localhost:3000"]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
@@ -124,6 +124,10 @@ async def startup_event():
         return
         
     logger.info("Starting up FastAPI service.")
+    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+    faiss_dir = os.path.dirname(settings.FAISS_INDEX_PATH)
+    if faiss_dir:
+        os.makedirs(faiss_dir, exist_ok=True)
     logger.info("Initializing database tables...")
     try:
         from app.core.database import engine, AsyncSessionLocal
@@ -169,6 +173,60 @@ async def startup_event():
 @app.get("/health")
 async def health_check():
     return {"status": "ok", "version": settings.VERSION}
+
+@app.get("/health/ready")
+async def readiness_check():
+    """Readiness probe verifying database, storage paths, and Redis (when enabled)."""
+    import os
+    from sqlalchemy import text
+    from app.core.database import AsyncSessionLocal
+
+    sync_mode = bool(settings.SYNC_INGESTION or not settings.CELERY_BROKER_URL)
+    db_type = "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgresql"
+    checks = {
+        "database": "ok",
+        "database_type": db_type,
+        "ingestion_mode": "sync" if sync_mode else "celery",
+        "redis": "disabled" if not settings.REDIS_URL else "ok",
+        "storage": "ok",
+        "gemini_configured": bool(settings.GEMINI_API_KEY),
+    }
+    is_ready = True
+
+    try:
+        async with AsyncSessionLocal() as session:
+            await session.execute(text("SELECT 1"))
+    except Exception as e:
+        checks["database"] = f"error: {type(e).__name__}"
+        is_ready = False
+
+    if settings.REDIS_URL and not sync_mode:
+        try:
+            import redis as redis_sync
+            r = redis_sync.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2)
+            r.ping()
+        except Exception as e:
+            checks["redis"] = f"error: {type(e).__name__}"
+            is_ready = False
+
+    try:
+        os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+        faiss_dir = os.path.dirname(settings.FAISS_INDEX_PATH)
+        if faiss_dir:
+            os.makedirs(faiss_dir, exist_ok=True)
+    except Exception as e:
+        checks["storage"] = f"error: {type(e).__name__}"
+        is_ready = False
+
+    payload = {
+        "status": "ready" if is_ready else "degraded",
+        "version": settings.VERSION,
+        "checks": checks,
+    }
+    return JSONResponse(
+        status_code=status.HTTP_200_OK if is_ready else status.HTTP_503_SERVICE_UNAVAILABLE,
+        content=payload
+    )
 
 # Import routers here
 from app.api.v1.api import api_router

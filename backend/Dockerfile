@@ -25,7 +25,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 COPY . .
+RUN chmod +x /app/start.sh
 
-# Default command for the API service
-# The worker service will override this in docker-compose.yml
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Default command runs Alembic migrations and binds to dynamic $PORT (8000 locally).
+# Local docker-compose.yml overrides command for api and worker services.
+CMD ["/app/start.sh"]

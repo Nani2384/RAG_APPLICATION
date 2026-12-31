@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: nexus-rag-backend-demo
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    branch: demo-deployment
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        value: sqlite+aiosqlite:////tmp/nexus_demo/rag_demo.db
+      - key: SYNC_INGESTION
+        value: "true"
+      - key: VECTOR_STORE_TYPE
+        value: faiss
+      - key: UPLOAD_DIR
+        value: /tmp/nexus_demo/uploads
+      - key: FAISS_INDEX_PATH
+        value: /tmp/nexus_demo/faiss/faiss_index
+      - key: DEFAULT_GENERATION_MODEL
+        value: gemini-2.5-flash
+      - key: DEFAULT_EMBEDDING_MODEL
+        value: text-embedding-3-small
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "1440"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ALLOWED_CORS_ORIGINS
+        sync: false

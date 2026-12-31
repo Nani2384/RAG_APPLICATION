@@ -129,7 +129,12 @@ async def chat_completion(
             
     return StreamingResponse(
         wrapper_generator(),
-        media_type="text/event-stream"
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        }
     )
 
 @router.get("/threads")

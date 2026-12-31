@@ -8,9 +8,9 @@ from app.rag.vector_stores.base import BaseVectorStore
 from app.core.config import settings
 
 class FAISSVectorStore(BaseVectorStore):
-    def __init__(self, embedder, index_path: str = "/app/storage/faiss_index"):
+    def __init__(self, embedder, index_path: Optional[str] = None):
         self.embedder = embedder
-        self.index_path = index_path
+        self.index_path = index_path or settings.FAISS_INDEX_PATH
         self.dimension = 1536 # OpenAI default for small
         self.index = None
         self.docstore = {} # ID to chunk mapping
@@ -22,12 +22,16 @@ class FAISSVectorStore(BaseVectorStore):
             with open(self.index_path + ".json", "r") as f:
                 self.docstore = json.load(f)
         else:
-            os.makedirs(os.path.dirname(self.index_path), exist_ok=True)
+            index_dir = os.path.dirname(self.index_path)
+            if index_dir:
+                os.makedirs(index_dir, exist_ok=True)
             self.index = faiss.IndexFlatL2(self.dimension)
             self.docstore = {}
 
     def _save_index(self):
-        os.makedirs(os.path.dirname(self.index_path), exist_ok=True)
+        index_dir = os.path.dirname(self.index_path)
+        if index_dir:
+            os.makedirs(index_dir, exist_ok=True)
         faiss.write_index(self.index, self.index_path + ".index")
         with open(self.index_path + ".json", "w") as f:
             json.dump(self.docstore, f)

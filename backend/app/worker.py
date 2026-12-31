@@ -1,10 +1,14 @@
 from celery import Celery
 from app.core.config import settings
 
+# Use in-memory broker/backend when Redis is omitted (e.g. demo SYNC_INGESTION mode)
+_broker_url = settings.CELERY_BROKER_URL or "memory://"
+_result_backend = settings.CELERY_RESULT_BACKEND or "cache+memory://"
+
 celery_app = Celery(
     "rag_worker",
-    broker=settings.CELERY_BROKER_URL,
-    backend=settings.CELERY_RESULT_BACKEND
+    broker=_broker_url,
+    backend=_result_backend
 )
 
 celery_app.conf.update(
@@ -14,19 +18,36 @@ celery_app.conf.update(
     timezone="UTC",
     enable_utc=True,
     task_track_started=True,
-    worker_prefetch_multiplier=1
+    worker_prefetch_multiplier=1,
+    broker_connection_retry_on_startup=True
 )
 
 import asyncio
 import json
-import nltk
 
-# Auto-download required NLTK packages for unstructured document parsing
-for resource in ["punkt", "punkt_tab", "averaged_perceptron_tagger", "averaged_perceptron_tagger_eng"]:
-    try:
-        nltk.download(resource, quiet=True)
-    except Exception:
-        pass
+_nltk_ready = False
+
+def _ensure_nltk_resources():
+    """Lazily download NLTK resources only when non-PDF/non-TXT parsing needs them."""
+    global _nltk_ready
+    if _nltk_ready:
+        return
+    import nltk
+    resource_paths = {
+        "punkt": "tokenizers/punkt",
+        "punkt_tab": "tokenizers/punkt_tab",
+        "averaged_perceptron_tagger": "taggers/averaged_perceptron_tagger",
+        "averaged_perceptron_tagger_eng": "taggers/averaged_perceptron_tagger_eng",
+    }
+    for resource, path in resource_paths.items():
+        try:
+            nltk.data.find(path)
+        except LookupError:
+            try:
+                nltk.download(resource, quiet=True)
+            except Exception:
+                pass
+    _nltk_ready = True
 
 async def async_get_document_workspace_id(document_id: int) -> int:
     from app.core.database import AsyncSessionLocal

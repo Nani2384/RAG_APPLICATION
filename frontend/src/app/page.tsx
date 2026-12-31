@@ -6,7 +6,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { IngestionDashboard } from "@/components/IngestionDashboard";
 import { Loader2, Key, ShieldAlert, Sparkles, User, Mail, ArrowRight } from "lucide-react";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState("conversations");
